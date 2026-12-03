@@ -28,6 +28,7 @@ def class_names():
     return (MODEL_DIR / "imagenet.txt").read_text(encoding="utf-8").splitlines()
 
 
+#CNN classification
 def classify(image, p, reference):
     height, width = image.shape[:2]
     side = min(height, width)
@@ -59,6 +60,7 @@ def classify(image, p, reference):
     return output, {"Model": "MobileNetV2 · ImageNet", "Top 1": predictions[0], "Top 2": predictions[1], "Top 3": predictions[2]}
 
 
+#semantic segmentation
 def semantic(image, p, reference):
     network = load_network("pphumanseg")
     normalized = cv.resize(image, (192, 192)).astype(np.float32) * (2 / 255) - 1

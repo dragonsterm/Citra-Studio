@@ -8,6 +8,7 @@ import numpy as np
 from operations import binary, byte, gray, motion_kernel, shrink
 
 
+#Fourier transform
 def fft(y):
     height, width = y.shape
     padded = cv.copyMakeBorder(y, 0, cv.getOptimalDFTSize(height) - height,
@@ -15,15 +16,18 @@ def fft(y):
     return cv.dft(padded.astype(np.float32), flags=cv.DFT_COMPLEX_OUTPUT)
 
 
+#inverse Fourier transform
 def inverse_fft(transformed, shape):
     height, width = shape
     return cv.idft(transformed, flags=cv.DFT_SCALE | cv.DFT_REAL_OUTPUT)[:height, :width]
 
 
+#spectrum normalization
 def normalize(image):
     return cv.normalize(image, None, 0, 255, cv.NORM_MINMAX, dtype=cv.CV_8U)
 
 
+#Fourier spectrum
 def spectrum(image, p, reference):
     y = gray(image)
     transformed = fft(y)
@@ -35,6 +39,7 @@ def spectrum(image, p, reference):
     return normalize(np.fft.fftshift(np.log1p(cv.magnitude(real, imaginary))))
 
 
+#discrete cosine transform
 def dct(image, p, reference):
     y = gray(image)
     height, width = y.shape
@@ -49,11 +54,13 @@ def dct(image, p, reference):
     return byte(cv.idct(coefficients)[:height, :width] + 128)
 
 
+#frequency filtering
 def frequencies(shape):
     height, width = shape[:2]
     return np.fft.fftfreq(width).astype(np.float32)[None, :], np.fft.fftfreq(height).astype(np.float32)[:, None]
 
 
+#frequency filtering
 def frequency(image, p, reference):
     y = gray(image)
     transformed = fft(y)
@@ -61,6 +68,7 @@ def frequency(image, p, reference):
     radius = 2 * np.hypot(x, vertical)
     cutoff = p["cutoff"] / 100
 
+    #low-pass filtering
     def lowpass(edge):
         ratio = radius / max(edge, 0.001)
         match p["variant"]:
@@ -86,6 +94,7 @@ def frequency(image, p, reference):
     return byte(inverse_fft(transformed, y.shape) + offset), {"Filter": f'{p["variant"]} {p["pass"]}'}
 
 
+#notch filtering
 def notch(image, p, reference):
     y = gray(image)
     transformed = fft(y)
@@ -101,6 +110,7 @@ def notch(image, p, reference):
     return byte(restored + (128 if p["variant"] == "Pass" else 0))
 
 
+#noise simulation
 def noise(image, p, reference):
     rng = np.random.default_rng(p["seed"])
     height, width = image.shape[:2]
@@ -140,6 +150,7 @@ def noise(image, p, reference):
     return byte(image.astype(np.float32) + (offsets[:, :, None] if image.ndim == 3 else offsets))
 
 
+#noise reduction
 def denoise(image, p, reference):
     source = gray(image)
     size = p["size"]
@@ -190,6 +201,7 @@ def denoise(image, p, reference):
     return byte(output)
 
 
+#deblurring
 def deblur(image, p, reference):
     y = gray(image)
     size = min(p["size"], (min(y.shape) - 1) // 2 * 2 + 1)
@@ -224,6 +236,7 @@ def deblur(image, p, reference):
     return byte(inverse_fft(corrected, y.shape)), {"PSF": p["psf"], "Regularization": regularizer}
 
 
+#multi-Otsu thresholding
 def multi_otsu(y):
     counts = cv.calcHist([y], [0], None, [256], [0, 256]).ravel()
     weight = np.r_[0, np.cumsum(counts, dtype=np.float64)]
@@ -241,6 +254,7 @@ def multi_otsu(y):
     return np.uint8([0, 127, 255])[np.digitize(y, (t1 + 1, t2 + 1))], {"Thresholds": f"{t1}, {t2}"}
 
 
+#automatic thresholding
 def auto_threshold(image, p, reference):
     y = gray(image)
     match p["variant"]:
@@ -274,6 +288,7 @@ def label_colors(labels):
     return colors.astype(np.uint8)
 
 
+#region growing
 def region(image, p, reference):
     y = gray(image)
     height, width = y.shape
@@ -296,6 +311,7 @@ def region(image, p, reference):
     return label_colors(labels), {"Connected intensity regions": count}
 
 
+#split and merge
 def split(image, p, reference):
     y = gray(image)
     height, width = y.shape
@@ -304,9 +320,11 @@ def split(image, p, reference):
     sums, counts = [], []
     threshold, minimum = p["tolerance"], p["minimum"]
 
+    #split and merge
     def area_sum(integral, x0, y0, x1, y1):
         return integral[y1, x1] - integral[y0, x1] - integral[y1, x0] + integral[y0, x0]
 
+    #split and merge
     def partition(x0, y0, x1, y1):
         count = (x1 - x0) * (y1 - y0)
         total = area_sum(values, x0, y0, x1, y1)
@@ -325,6 +343,7 @@ def split(image, p, reference):
     leaves = len(sums)
     parents = list(range(leaves))
 
+    #split and merge
     def root(node):
         while parents[node] != node:
             parents[node] = parents[parents[node]]
@@ -348,6 +367,7 @@ def split(image, p, reference):
     return byte(levels[merged[labels]]), {"Blocks": leaves, "Merged regions": len(set(merged))}
 
 
+#K-means clustering
 def kmeans(image, p, reference):
     height, width = image.shape[:2]
     pixels = image.reshape(-1, 3).astype(np.float32)
@@ -373,6 +393,7 @@ def kmeans(image, p, reference):
     return output.reshape(image.shape), {"Clusters": clusters, "Training pixels": len(sample)}
 
 
+#watershed segmentation
 def watershed(image, p, reference):
     mode = cv.THRESH_BINARY_INV if p["foreground"] == "Dark" else cv.THRESH_BINARY
     cutoff, mask = cv.threshold(gray(image), 0, 255, mode | cv.THRESH_OTSU)
@@ -392,6 +413,7 @@ def watershed(image, p, reference):
     return output, {"Markers": count - 1, "Otsu threshold": int(cutoff)}
 
 
+#binary morphology
 def morphology(image, p, reference):
     mask = binary(image, p["threshold"])
     if p["variant"] == "Hit or miss":
@@ -407,6 +429,7 @@ def morphology(image, p, reference):
     return cv.morphologyEx(mask, operation, element, iterations=p["iterations"])
 
 
+#connected components
 def components(image, p, reference):
     mask = binary(image, p["threshold"])
     count, labels, stats, _ = cv.connectedComponentsWithStats(mask, connectivity=int(p["connectivity"]))
@@ -420,11 +443,13 @@ def components(image, p, reference):
     return output, {"Components": count - 1, "Above area limit": int(keep.sum())}
 
 
+#PSNR
 def quality(original, restored):
     psnr = cv.PSNR(original, restored)
     return "Exact" if psnr > 100 else f"{psnr:.2f} dB"
 
 
+#JPEG, PNG, and WebP compression
 def encode_codec(image, p):
     fmt = p["variant"]
     if fmt == "PNG":
@@ -439,6 +464,7 @@ def encode_codec(image, p):
     return extension, encoded
 
 
+#image compression
 def compression(image, p, reference):
     _, encoded = encode_codec(image, p)
     output = cv.imdecode(encoded, cv.IMREAD_GRAYSCALE if image.ndim == 2 else cv.IMREAD_COLOR)
@@ -446,6 +472,7 @@ def compression(image, p, reference):
                     "PSNR": quality(image, output)}
 
 
+#Huffman coding
 def huffman_roundtrip(flat):
     values, counts = np.unique(flat, return_counts=True)
     heap = [(int(count), index, int(value)) for index, (value, count) in enumerate(zip(values, counts))]
@@ -491,12 +518,14 @@ def huffman_roundtrip(flat):
     return np.asarray(restored, flat.dtype), len(pack), length, len(codes)
 
 
+#quadtree coding
 def quadtree(mask):
     # Preorder code: a split is one bit, a uniform leaf is a leaf bit plus its value.
     height, width = mask.shape
     table = cv.integral(mask // 255, sdepth=cv.CV_32S)
     flags = bytearray()
 
+    #quadtree encoding
     def encode(x0, y0, x1, y1):
         total = int(table[y1, x1] - table[y1, x0] - table[y0, x1] + table[y0, x0])
         if total in (0, (x1 - x0) * (y1 - y0)):
@@ -506,6 +535,7 @@ def quadtree(mask):
             for box in quarters(x0, y0, x1, y1):
                 encode(*box)
 
+    #quadtree coding
     def quarters(x0, y0, x1, y1):
         xmid, ymid = (x0 + x1) // 2, (y0 + y1) // 2
         return [(a, b, c, d) for a, c in ((x0, xmid), (xmid, x1))
@@ -516,6 +546,7 @@ def quadtree(mask):
     stream = iter(np.unpackbits(packed))
     output = np.empty_like(mask)
 
+    #quadtree decoding
     def decode(x0, y0, x1, y1):
         if next(stream):
             for box in quarters(x0, y0, x1, y1):
@@ -527,6 +558,7 @@ def quadtree(mask):
     return output, packed.nbytes
 
 
+#lossless coding
 def lossless(image, p, reference):
     variant = p["variant"]
     y = gray(image)
@@ -563,6 +595,7 @@ def lossless(image, p, reference):
                     "Exact round-trip": bool(np.array_equal(output, y))}
 
 
+#fractal compression
 def fractal(image, p, reference):
     y = gray(image)
     height, width = y.shape
@@ -573,6 +606,7 @@ def fractal(image, p, reference):
     h, w = source.shape
     rows, cols = h // size, w // size
 
+    #fractal compression
     def domains(matrix):
         small = cv.resize(matrix, (w // 2, h // 2), interpolation=cv.INTER_AREA)
         windows = np.lib.stride_tricks.sliding_window_view(small, (size, size))
@@ -599,6 +633,7 @@ def fractal(image, p, reference):
     return output, {"Range blocks": len(selected), "Code size": f"{encoded} bytes", "PSNR": quality(y, output)}
 
 
+#watermarking
 def watermark(image, p, reference):
     text = p["message"].strip()
     if not text:
@@ -617,6 +652,7 @@ def watermark(image, p, reference):
     return cv.addWeighted(image, 1 - p["opacity"], overlay, p["opacity"], 0)
 
 
+#LSB steganography
 def lsb(image, p, reference):
     header = struct.Struct(">4sH")
     plane = image[:, :, 0]

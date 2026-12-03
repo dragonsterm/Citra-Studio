@@ -191,6 +191,7 @@ def encode(image, extension, quality=92, preview=False):
     return array
 
 
+#image histogram
 def statistics(image):
     y = basic.gray(image)
     bins = {"Y": cv.calcHist([y], [0], None, [64], [0, 256]).ravel().astype(int).tolist()}

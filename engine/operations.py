@@ -5,10 +5,12 @@ import cv2 as cv
 import numpy as np
 
 
+#grayscale
 def gray(image):
     return image if image.ndim == 2 else cv.cvtColor(image, cv.COLOR_BGR2GRAY)
 
 
+#8-bit intensity conversion
 def byte(image):
     return np.clip(np.rint(image), 0, 255).astype(np.uint8)
 
@@ -21,15 +23,18 @@ def shrink(image, maximum):
     return cv.resize(image, (max(1, round(width * ratio)), max(1, round(height * ratio))), interpolation=cv.INTER_AREA)
 
 
+#convolution
 def apply_kernel(image, kernel, depth=-1, delta=0):
     # OpenCV filter2D performs correlation, so flip the kernel for convolution.
     return cv.filter2D(image, depth, np.asarray(kernel, dtype=np.float32)[::-1, ::-1], delta=delta)
 
 
+#thresholding
 def binary(image, value):
     return cv.threshold(gray(image), value, 255, cv.THRESH_BINARY)[1]
 
 
+#image arithmetic and boolean operations
 def ref_image(reference, shape):
     if reference is None:
         raise ValueError("Choose a reference photo in the inspector.")
@@ -37,6 +42,7 @@ def ref_image(reference, shape):
     return cv.resize(reference, (width, height), interpolation=cv.INTER_LINEAR)
 
 
+#luminance transform
 def luminance(image, transform, grayscale=False):
     if image.ndim == 2 or grayscale:
         return transform(gray(image))
@@ -45,30 +51,36 @@ def luminance(image, transform, grayscale=False):
     return cv.cvtColor(ycc, cv.COLOR_YCrCb2BGR)
 
 
+#grayscale
 def grayscale(image, p, reference):
     if p["variant"] == "Average" and image.ndim == 3:
         return byte(np.mean(image, axis=2, dtype=np.float32))
     return gray(image)
 
 
+#thresholding
 def threshold(image, p, reference):
     return binary(image, p["threshold"])
 
 
+#double thresholding
 def double(image, p, reference):
     low, high = sorted((p["low"], p["high"]))
     return cv.inRange(gray(image), low, high)
 
 
+#negative
 def negative(image, p, reference):
     return cv.bitwise_not(image)
 
 
+#brightness
 def brightness(image, p, reference):
     values = np.arange(256, dtype=np.int16)
     return cv.LUT(image, byte(values + p["amount"]))
 
 
+#contrast
 def contrast(image, p, reference):
     if p["variant"] == "Stretch":
         return luminance(image, lambda y: cv.normalize(y, None, 0, 255, cv.NORM_MINMAX) if y.max() > y.min() else y)
@@ -76,6 +88,7 @@ def contrast(image, p, reference):
     return cv.LUT(image, byte((values - 128) * p["gain"] + 128))
 
 
+#intensity transform
 def tone(image, p, reference):
     values = np.arange(256)
     unit = values / 255
@@ -96,6 +109,7 @@ def tone(image, p, reference):
     return cv.LUT(image, byte(curve))
 
 
+#intensity quantization
 def quantize(image, p, reference):
     unit = np.arange(256) / 255
     levels = p["levels"] - 1
@@ -107,6 +121,7 @@ def quantize(image, p, reference):
     return cv.LUT(gray(image), byte(unit * 255))
 
 
+#image arithmetic
 def arithmetic(image, p, reference):
     other = p["value"]
     variant = p["variant"]
@@ -130,6 +145,7 @@ def arithmetic(image, p, reference):
             return cv.divide(image, other, scale=255)
 
 
+#boolean operations
 def boolean(image, p, reference):
     mask = binary(image, p["threshold"])
     if p["variant"] == "NOT":
@@ -139,6 +155,7 @@ def boolean(image, p, reference):
     return operations[p["variant"]](mask, other)
 
 
+#histogram equalization
 def equalize(image, p, reference):
     transform = cv.equalizeHist
     if p["variant"] == "CLAHE":
@@ -146,6 +163,7 @@ def equalize(image, p, reference):
     return luminance(image, transform, p["output"] == "Grayscale")
 
 
+#histogram specification
 def matching(image, p, reference):
     if p["variant"] == "Reference photo":
         if reference is None:
@@ -156,6 +174,7 @@ def matching(image, p, reference):
     target = np.cumsum(target, dtype=np.float64)
     target /= target[-1]
 
+    #histogram specification
     def remap(y):
         source = np.cumsum(cv.calcHist([y], [0], None, [256], [0, 256]).ravel(), dtype=np.float64)
         mapping = np.searchsorted(target, source / source[-1]).clip(0, 255).astype(np.uint8)
@@ -165,6 +184,7 @@ def matching(image, p, reference):
 
 
 @lru_cache(maxsize=48)
+#motion blur
 def motion_kernel(size, angle):
     kernel = np.zeros((size, size), np.float32)
     center = size // 2
@@ -174,6 +194,7 @@ def motion_kernel(size, angle):
     return kernel / kernel.sum()
 
 
+#blur and smoothing
 def blur(image, p, reference):
     size = p["size"]
     window = (size, size)
@@ -198,6 +219,7 @@ def blur(image, p, reference):
             return apply_kernel(image, motion_kernel(size, p["angle"]))
 
 
+#sharpening
 def sharpen(image, p, reference):
     amount = p["amount"]
     if p["variant"] == "Laplacian kernel":
@@ -208,6 +230,7 @@ def sharpen(image, p, reference):
     return cv.addWeighted(image, 1 + amount, smooth, -amount, 0)
 
 
+#convolution
 def convolution(image, p, reference):
     kernels = {
         "Identity": [0, 0, 0, 0, 1, 0, 0, 0, 0],
@@ -227,16 +250,19 @@ def convolution(image, p, reference):
     return apply_kernel(image, kernel), {"Kernel": " / ".join(" ".join(f"{v:.3g}" for v in row) for row in kernel)}
 
 
+#emboss
 def emboss(image, p, reference):
     return apply_kernel(gray(image), [[2, 1, 0], [1, 0, -1], [0, -1, -2]], delta=128)
 
 
+#sketch
 def sketch(image, p, reference):
     y = gray(image)
     denominator = cv.bitwise_not(cv.GaussianBlur(cv.bitwise_not(y), (p["size"], p["size"]), 0))
     return cv.divide(y, cv.max(denominator, 1), scale=255)
 
 
+#CNN feature map
 def cnn(image, p, reference):
     kernels = {
         "Vertical edge": [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]],
@@ -254,14 +280,17 @@ def cnn(image, p, reference):
     return cv.normalize(activated, None, 0, 255, cv.NORM_MINMAX, dtype=cv.CV_8U)
 
 
+#mirroring
 def mirror(image, p, reference):
     return cv.flip(image, {"Horizontal": 1, "Vertical": 0, "Both": -1}[p["axis"]])
 
 
+#geometric interpolation
 def interpolation(p):
     return {"Nearest": cv.INTER_NEAREST, "Bilinear": cv.INTER_LINEAR, "Bicubic": cv.INTER_CUBIC}[p["interpolation"]]
 
 
+#rotation
 def rotate(image, p, reference):
     angle = p["angle"] % 360
     if angle == 0:
@@ -279,12 +308,14 @@ def rotate(image, p, reference):
     return cv.warpAffine(image, matrix, (out_width, out_height), flags=interpolation(p))
 
 
+#translation
 def translate(image, p, reference):
     height, width = image.shape[:2]
     matrix = np.array([[1, 0, width * p["x"] / 100], [0, 1, height * p["y"] / 100]], dtype=np.float32)
     return cv.warpAffine(image, matrix, (width, height), flags=interpolation(p))
 
 
+#sampling and scaling
 def scale(image, p, reference):
     height, width = image.shape[:2]
     factor = p["scale"] / 100
@@ -294,6 +325,7 @@ def scale(image, p, reference):
     return cv.resize(image, size, interpolation=interpolation(p))
 
 
+#crop
 def crop(image, p, reference):
     height, width = image.shape[:2]
     x = min(width - 1, int(width * p["x"] / 100))
@@ -301,6 +333,7 @@ def crop(image, p, reference):
     return image[y:y + max(1, round(height * p["height"] / 100)), x:x + max(1, round(width * p["width"] / 100))]
 
 
+#geometric correction
 def warp(image, p, reference):
     height, width = image.shape[:2]
     amount = p["amount"]
@@ -320,6 +353,7 @@ def warp(image, p, reference):
     return cv.warpPerspective(image, cv.getPerspectiveTransform(source, target), (width, height), flags=interpolation(p))
 
 
+#color conversion
 def channel(image, p, reference):
     space = p["space"]
     component = p["component"]
@@ -392,6 +426,7 @@ def channel(image, p, reference):
     return converted[:, :, index], {"Conversion": f"RGB → {space} → {names[index]}"}
 
 
+#HSV adjustment
 def hsv(image, p, reference):
     output = cv.cvtColor(image, cv.COLOR_BGR2HSV)
     hue, saturation, value = cv.split(output)
@@ -400,6 +435,7 @@ def hsv(image, p, reference):
                                  cv.convertScaleAbs(value, alpha=p["value"]))), cv.COLOR_HSV2BGR)
 
 
+#pseudo-color
 def pseudocolor(image, p, reference):
     palettes = {"Turbo": cv.COLORMAP_TURBO, "Viridis": cv.COLORMAP_VIRIDIS, "Inferno": cv.COLORMAP_INFERNO, "Jet": cv.COLORMAP_JET}
     y = gray(image)
@@ -409,6 +445,7 @@ def pseudocolor(image, p, reference):
     return cv.applyColorMap(y, palettes[p["variant"]])
 
 
+#edge detection
 def edge(image, p, reference):
     y = gray(image)
     method = p["variant"]
@@ -443,6 +480,7 @@ def edge(image, p, reference):
     return cv.convertScaleAbs(dx if display == "X gradient" else dy if display == "Y gradient" else cv.magnitude(dx, dy))
 
 
+#Hough transform
 def hough(image, p, reference):
     output = image.copy()
     y = cv.GaussianBlur(gray(image), (5, 5), 1.2)
@@ -466,6 +504,7 @@ def hough(image, p, reference):
     return output, {"Detections shown": len(detections)}
 
 
+#contour tracing
 def contours(image, p, reference):
     mask = binary(image, p["threshold"])
     contours_found, _ = cv.findContours(mask, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE)
@@ -476,6 +515,7 @@ def contours(image, p, reference):
     return output, {"Contours": len(selected)}
 
 
+#corner detection
 def corners(image, p, reference):
     output = image.copy()
     if min(image.shape[:2]) < 3:
